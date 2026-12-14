@@ -6,8 +6,20 @@ from auth.models import User
 from course.models import Course
 from course.schemas import CourseCreate, CourseResponse
 from database import get_db
+from teacher.models import Teacher
 
 router = APIRouter(prefix="/courses", tags=["Courses"])
+
+
+def _validate_teacher_exists(teacher_id: int | None, db: Session) -> None:
+    if teacher_id is None:
+        return
+    teacher = db.query(Teacher).filter(Teacher.id == teacher_id).first()
+    if not teacher:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Teacher not found",
+        )
 
 
 @router.get("/", response_model=list[CourseResponse])
@@ -24,6 +36,7 @@ def create_course(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("admin")),
 ):
+    _validate_teacher_exists(course.teacher_id, db)
     new_course = Course(**course.model_dump())
     db.add(new_course)
     db.commit()
@@ -41,6 +54,8 @@ def update_course(
     existing_course = db.query(Course).filter(Course.id == course_id).first()
     if not existing_course:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+
+    _validate_teacher_exists(course.teacher_id, db)
     for key, value in course.model_dump().items():
         setattr(existing_course, key, value)
     db.commit()
