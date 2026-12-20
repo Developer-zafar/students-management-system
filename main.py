@@ -9,11 +9,14 @@ from student import models as student_models  # noqa: F401 - ensure table is reg
 from student.router import router as student_router
 from teacher import models as teacher_models  # noqa: F401 - ensure table is registered
 from teacher.router import router as teacher_router
+from copilot.router import router as copilot_router
+
+# Baqi app.include_router(...) lines ke neeche:
 
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="Smart Academy Copilot")
-
+app.include_router(copilot_router)
 app.include_router(auth_router)
 app.include_router(student_router)
 app.include_router(teacher_router)
