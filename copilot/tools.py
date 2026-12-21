@@ -43,3 +43,8 @@ def get_courses_by_teacher(db: Session, teacher_id: int) -> dict:
             for course in courses
         ],
     }
+
+
+def get_course_count(db: Session) -> dict:
+    total_courses = db.query(Course).count()
+    return {"total_courses": total_courses}

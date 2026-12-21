@@ -5,7 +5,7 @@ from typing import Any
 from groq import Groq
 from sqlalchemy.orm import Session
 
-from copilot.tools import get_courses_by_teacher, list_courses
+from copilot.tools import get_course_count, get_courses_by_teacher, list_courses
 
 SYSTEM_PROMPT = """
 You are Smart Academy Copilot, an assistant for an academy management system.
@@ -13,7 +13,8 @@ Rules:
 1. Answer ONLY using data returned by the provided tools.
 2. Never invent or guess courses, teachers, credits, IDs, or availability.
 3. If a tool returns no matching data or indicates a record was not found, say clearly that no matching record was found in the database.
-4. Keep answers concise, accurate, and helpful.
+4. If a tool is denied due to permissions, state clearly that your current role does not have access to that data.
+5. Keep answers concise, accurate, and helpful.
 """.strip()
 
 TOOLS_SPEC: list[dict[str, Any]] = [
@@ -46,7 +47,25 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_course_count",
+            "description": "Get total count of courses in the academy database.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    },
 ]
+
+TOOL_PERMISSIONS: dict[str, set[str]] = {
+    "list_courses": {"admin", "teacher", "student"},
+    "get_courses_by_teacher": {"admin", "teacher"},
+    "get_course_count": {"admin", "teacher"},
+}
 
 
 def _get_groq_client() -> Groq:
@@ -56,7 +75,23 @@ def _get_groq_client() -> Groq:
     return Groq(api_key=api_key)
 
 
-def _execute_tool(tool_name: str, raw_arguments: str | None, db: Session) -> dict[str, Any] | list[dict[str, Any]]:
+def _execute_tool(
+    tool_name: str,
+    raw_arguments: str | None,
+    db: Session,
+    user_role: str = "student",
+) -> dict[str, Any] | list[dict[str, Any]]:
+    allowed_roles = TOOL_PERMISSIONS.get(tool_name)
+    if allowed_roles is None:
+        return {"error": f"Unknown tool: {tool_name}"}
+
+    if user_role not in allowed_roles:
+        return {
+            "error": "Forbidden for current role",
+            "tool": tool_name,
+            "role": user_role,
+        }
+
     args: dict[str, Any] = {}
     if raw_arguments:
         try:
@@ -73,12 +108,19 @@ def _execute_tool(tool_name: str, raw_arguments: str | None, db: Session) -> dic
             return {"error": "teacher_id must be an integer"}
         return get_courses_by_teacher(db=db, teacher_id=teacher_id)
 
+    if tool_name == "get_course_count":
+        return get_course_count(db)
+
     return {"error": f"Unknown tool: {tool_name}"}
 
 
-def ask_copilot(question: str, db: Session) -> tuple[str, list[str]]:
+def ask_copilot(
+    question: str,
+    db: Session,
+    user_role: str = "student",
+) -> tuple[str, list[str]]:
     client = _get_groq_client()
-    model_name = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+    model_name = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -122,7 +164,7 @@ def ask_copilot(question: str, db: Session) -> tuple[str, list[str]]:
     for tc in tool_calls:
         tool_name = tc.function.name
         tools_called.append(tool_name)
-        tool_result = _execute_tool(tool_name, tc.function.arguments, db)
+        tool_result = _execute_tool(tool_name, tc.function.arguments, db, user_role=user_role)
         messages.append(
             {
                 "role": "tool",
